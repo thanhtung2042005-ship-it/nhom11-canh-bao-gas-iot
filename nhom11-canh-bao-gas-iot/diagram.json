@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "author": "Gia Quyền",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": -134.4, "left": 206.44, "attrs": {} },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": -112.8,
+      "left": -190.2,
+      "attrs": { "volume": "1.0" }
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht1",
+      "top": -335.7,
+      "left": 186.6,
+      "attrs": { "temperature": "11.2" }
+    },
+    { "type": "wokwi-relay-module", "id": "relay1", "top": 86.6, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-led",
+      "id": "led1",
+      "top": 236.4,
+      "left": 244.2,
+      "attrs": { "color": "red", "flip": "" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led2",
+      "top": 159.6,
+      "left": -217,
+      "attrs": { "color": "blue" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 272.75,
+      "left": -192,
+      "attrs": { "value": "220" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 321.05,
+      "left": 161.8,
+      "rotate": 180,
+      "attrs": { "value": "220" }
+    },
+    { "type": "wokwi-slide-switch", "id": "sw1", "top": -245.2, "left": 415.9, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd1", "top": -220.8, "left": 277.8, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd2", "top": 115.2, "left": -87, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd3", "top": 28.8, "left": -163.8, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd4", "top": 278.4, "left": 181.8, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd5", "top": 201.6, "left": -250.2, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd6", "top": 19.2, "left": 95.4, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd7", "top": -76.8, "left": 412.2, "attrs": {} },
+    {
+      "type": "wokwi-text",
+      "id": "text1",
+      "top": 96,
+      "left": 240,
+      "attrs": { "text": "ESP32 \n\n" }
+    },
+    { "type": "wokwi-gnd", "id": "gnd8", "top": -134.4, "left": -125.4, "attrs": {} },
+    { "type": "wokwi-gas-sensor", "id": "mq2", "top": -212.5, "left": -48.2, "attrs": { "ppm": "0.1" } },
+    {
+      "type": "wokwi-text",
+      "id": "text2",
+      "top": -278.4,
+      "left": 384,
+      "attrs": { "text": "Giả lập có lửa\n\n" }
+    },
+    {
+      "type": "wokwi-lcd1602",
+      "id": "lcd1",
+      "top": 92.8,
+      "left": 399.2,
+      "attrs": { "pins": "i2c" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "text3",
+      "top": -288,
+      "left": 115.2,
+      "rotate": 270,
+      "attrs": { "text": "Cảm biến nhiệt độ \n\n" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "text4",
+      "top": -240,
+      "left": -86.4,
+      "attrs": { "text": "Giả lập khí gas - MQ2\n\n" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "text5",
+      "top": -134.4,
+      "left": -182.4,
+      "attrs": { "text": "Còi báo \n" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "text6",
+      "top": 134.4,
+      "left": -240,
+      "attrs": { "text": "Led trạng thái" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "text7",
+      "top": 220.8,
+      "left": 201.6,
+      "attrs": { "text": "Led giả lập quạt" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "text8",
+      "top": 153.6,
+      "left": 9.6,
+      "attrs": { "text": "giả lập Van gas" }
+    },
+    { "type": "wokwi-gnd", "id": "gnd9", "top": 134.4, "left": 277.8, "attrs": {} },
+    { "type": "wokwi-relay-module", "id": "relay2", "top": 221, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-text",
+      "id": "text9",
+      "top": 297.6,
+      "left": -105.6,
+      "attrs": { "text": "giả lập nguồn điện các thiết bị điện\n" }
+    },
+    { "type": "wokwi-gnd", "id": "gnd10", "top": 336, "left": -87, "attrs": {} }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "dht1:VCC", "esp:3V3", "#8f4814", [ "v115.2" ] ],
+    [ "dht1:SDA", "esp:4", "#8f4814", [ "v38.4", "h124.9", "v192" ] ],
+    [ "dht1:GND", "gnd1:GND", "#8f4814", [ "v0" ] ],
+    [ "sw1:2", "esp:15", "orange", [ "v0" ] ],
+    [ "sw1:1", "esp:3V3", "orange", [ "v57.6", "h-249.4", "v48" ] ],
+    [ "relay1:VCC", "esp:5V", "green", [ "v-38.4", "h211.05" ] ],
+    [ "relay1:GND", "gnd2:GND", "green", [ "h0" ] ],
+    [ "relay1:IN", "esp:25", "green", [ "h-19.2", "v-153.8" ] ],
+    [ "bz1:2", "esp:27", "red", [ "v19.2", "h374.25" ] ],
+    [ "bz1:1", "gnd3:GND", "black", [ "v0" ] ],
+    [ "led1:A", "r2:1", "violet", [ "h9.6", "v-38.4" ] ],
+    [ "r2:2", "esp:13", "violet", [ "h1.2", "v-297.6" ] ],
+    [ "led2:A", "r1:1", "gray", [ "v0" ] ],
+    [ "r1:2", "esp:14", "gray", [ "h37.2", "v-278.4" ] ],
+    [ "led2:C", "gnd5:GND", "gray", [ "v0" ] ],
+    [ "esp:GND.1", "gnd6:GND", "black", [ "h0" ] ],
+    [ "sw1:3", "gnd7:GND", "orange", [ "v0" ] ],
+    [ "led1:C", "gnd4:GND", "violet", [ "h-86.4" ] ],
+    [ "mq2:VCC", "esp:5V", "red", [ "h66.4", "v38.4" ] ],
+    [ "mq2:GND", "gnd8:GND", "red", [ "v0" ] ],
+    [ "mq2:AOUT", "esp:34", "red", [ "v0" ] ],
+    [ "lcd1:GND", "gnd9:GND", "white", [ "h0" ] ],
+    [ "lcd1:VCC", "esp:5V", "white", [ "h-172.8", "v-67.1" ] ],
+    [ "lcd1:SDA", "esp:21", "white", [ "h-57.6", "v-201.4" ] ],
+    [ "lcd1:SCL", "esp:22", "white", [ "h-38.4", "v-239.7" ] ],
+    [ "relay2:GND", "gnd10:GND", "cyan", [ "h0" ] ],
+    [ "relay2:VCC", "esp:5V", "cyan", [ "h-57.6", "v-172.8" ] ],
+    [ "relay2:IN", "esp:26", "cyan", [ "h-38.4", "v-278.6" ] ]
+  ],
+  "dependencies": {}
+}
