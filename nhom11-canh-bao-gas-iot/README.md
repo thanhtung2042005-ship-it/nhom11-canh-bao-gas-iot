@@ -1,45 +1,76 @@
-# Hệ thống IoT cảnh báo rò rỉ khí gas và giám sát chất lượng không khí
+# 🛡️ Hệ thống IoT cảnh báo rò rỉ khí gas và giám sát chất lượng không khí
 
-Đồ án môn **Internet of Things**, Nhóm 11, Trường Đại học Công Thương TP. Hồ Chí Minh. Nhóm mô phỏng một khu bếp trên Wokwi để theo dõi tín hiệu gas, nhiệt độ, độ ẩm và lửa. ESP32 xử lý cảnh báo tại chỗ. Người dùng có thể xem trạng thái van gas, nguồn điện, còi và quạt trên dashboard.
+**Nhóm 11 · Môn Internet of Things · Trường Đại học Công Thương TP.HCM**
 
-![Dashboard trong kịch bản gas vượt ngưỡng, trích Hình 3.3 của báo cáo](images/dashboard.jpg)
+Nếu khí gas rò rỉ khi người dùng đang ở ngoài khu bếp, hệ thống có thể phát hiện và phản ứng như thế nào? Nhóm 11 xây dựng mô hình trên Wokwi để tìm hiểu bài toán này. ESP32 theo dõi tín hiệu gas, nhiệt độ và lửa, điều khiển các thiết bị cảnh báo tại chỗ và hiển thị trạng thái lên dashboard.
 
-[Tải báo cáo Word](docs/Nhom11_Canh_bao_Gas_IoT.docx) · [Tải slide thuyết trình](docs/Nhom_11.pptx)
+[📄 Báo cáo Word](nhom11-canh-bao-gas-iot/docs/Nhom11_Canh_bao_Gas_IoT.docx) · [📊 Slide thuyết trình](nhom11-canh-bao-gas-iot/docs/Nhom_11.pptx) · [💻 Mã nguồn](nhom11-canh-bao-gas-iot/src) · [▶️ Hướng dẫn chạy mô phỏng](nhom11-canh-bao-gas-iot/README.md#chạy-mô-phỏng-trong-visual-studio-code)
 
-## Mô hình hoạt động như thế nào?
+## 📸 Kết quả mô phỏng
 
-MQ-2 cung cấp tín hiệu gas qua đầu vào analog. DHT22 đo nhiệt độ và độ ẩm, còn công tắc trong mô phỏng đóng vai trò cảm biến lửa. Khi phát hiện nguy hiểm, ESP32 điều khiển các đầu ra mô phỏng việc đóng van gas, ngắt điện và phát còi. LED riêng thể hiện trạng thái quạt. ESP32 cũng phục vụ giao diện web, hỗ trợ đồng bộ Firebase Realtime Database và gửi thông báo Telegram khi đã cấu hình dịch vụ.
+![Dashboard của Nhóm 11 khi tín hiệu gas đạt mức nguy hiểm](nhom11-canh-bao-gas-iot/images/dashboard.jpg)
 
-![Mạch ESP32 và các thiết bị trong Wokwi, trích Hình 3.2 của báo cáo](images/mach-wokwi.png)
+*Hình 1. Dashboard khi tín hiệu gas đạt mức nguy hiểm. Có thể đối chiếu mức cảnh báo với trạng thái van gas, nguồn điện và còi ngay trên giao diện.*
 
-## Ngưỡng trong mã nguồn
+## 📚 Cơ sở lý thuyết
 
-| Chế độ | Điều kiện trong mô phỏng |
+### 1. Từ tín hiệu MQ-2 đến giá trị ADC
+
+MQ-2 là cảm biến nhạy với một số loại khí dễ cháy và khói. Khi môi trường quanh cảm biến thay đổi, điện áp ở đầu ra analog cũng thay đổi. ESP32 dùng bộ chuyển đổi tương tự sang số (**ADC**) để đọc điện áp này thành một giá trị số. Chương trình so sánh giá trị vừa đọc với các ngưỡng đã cấu hình để chọn mức cảnh báo.
+
+**Cách đọc kết quả của nhóm:** 1.000 và 2.000 là hai ngưỡng ADC dùng trong mô phỏng. Đơn vị ppm biểu thị nồng độ theo phần triệu. Muốn quy đổi số đọc ADC sang ppm, cần hiệu chuẩn cảm biến. Trong phiên bản hiện tại, hàm `adcToPPM()` trả lại giá trị ADC ban đầu, vì vậy nhãn ppm trên dashboard chỉ mang tính minh họa.
+
+### 2. Vai trò của nhiệt độ, độ ẩm và tín hiệu lửa
+
+| Đầu vào | Hệ thống sử dụng như thế nào? |
 | --- | --- |
-| Hoạt động (active) | Cảnh báo từ 1.000 ADC hoặc 60 °C. Mức nguy hiểm từ 2.000 ADC hoặc 67 °C. |
-| Nghỉ (idle) | Từ 1.000 ADC hoặc 60 °C, chương trình xử lý theo mức nguy hiểm. |
-| Cả hai chế độ | Tín hiệu lửa được ưu tiên xử lý khẩn cấp. |
+| 🌡️ Nhiệt độ từ DHT22 | ESP32 so sánh nhiệt độ với ngưỡng đã đặt. Nhiệt độ cao có thể kích hoạt cảnh báo ngay cả khi tín hiệu gas còn thấp. |
+| 💧 Độ ẩm từ DHT22 | Dashboard hiển thị độ ẩm để người dùng theo dõi điều kiện môi trường trong khu vực giám sát. |
+| 🔥 Tín hiệu lửa | Nhóm dùng công tắc trên Wokwi để giả lập tình huống phát hiện lửa. Khi có tín hiệu này, chương trình ưu tiên xử lý khẩn cấp. |
 
-Trong phiên bản này, hàm `adcToPPM()` trả lại giá trị ADC đầu vào. Nhãn ppm trên giao diện vì vậy chỉ mang tính minh họa. Báo cáo có ảnh cho tình huống gas vượt ngưỡng. Nhóm chưa kiểm thử trên phần cứng thật.
+### 3. Xử lý tại chỗ và giám sát từ xa
 
-## Chạy mô phỏng trong Visual Studio Code
+Trong mô hình IoT này, **xử lý tại biên** nghĩa là ESP32 tự đọc cảm biến, xét điều kiện và điều khiển các đầu ra. Ví dụ, quyết định kích hoạt còi khi gas đạt mức nguy hiểm được thực hiện ngay trên ESP32.
 
-1. Cài tiện ích **PlatformIO IDE** và **Wokwi for VS Code**, rồi mở thư mục chứa `platformio.ini`.
-2. Sao chép `include/credentials.example.h` thành `include/credentials.h`. Mẫu dùng Wi-Fi mô phỏng Wokwi-GUEST. Để thử Telegram hoặc Firebase, điền thông tin dịch vụ của bạn vào bản sao này.
-3. Trong PlatformIO, chọn **Build** cho môi trường `az-delivery-devkit-v4`. Bước này tạo firmware theo đường dẫn trong `wokwi.toml`.
-4. Mở bảng lệnh bằng **Ctrl + Shift + P**, chọn **Wokwi: Start Simulator**. Khi web server đã khởi động và cổng chuyển tiếp hoạt động, mở [dashboard cục bộ](http://localhost:8180).
-5. Chọn chế độ hoạt động, tăng tín hiệu MQ-2 trên mạch mô phỏng rồi quan sát thời điểm dashboard đổi mức cảnh báo. So sánh trạng thái van, nguồn và còi trước và sau khi tín hiệu đạt 2.000 ADC.
+Phần giám sát cho phép người dùng theo dõi điều gì đã xảy ra. ESP32 phục vụ giao diện dashboard để hiển thị số đo và trạng thái thiết bị. Khi đã cấu hình kết nối, Firebase Realtime Database tiếp nhận dữ liệu, còn Telegram Bot gửi thông báo cảnh báo đến người dùng.
 
-## Đọc mã nguồn
+## 🚦 Hệ thống phản ứng thế nào khi gas tăng?
 
-| Tệp | Nội dung |
+Bảng dưới xét trường hợp hệ thống đang ở **chế độ hoạt động**, nhiệt độ bình thường và chưa phát hiện lửa.
+
+| Tín hiệu MQ-2 | Trạng thái | Phản ứng trong mô phỏng |
+| --- | --- | --- |
+| Dưới 1.000 ADC | 🟢 Bình thường | Van gas mở, nguồn điện được cấp, còi tắt. |
+| Từ 1.000 đến dưới 2.000 ADC | 🟡 Cảnh báo | Bật quạt thông gió. Đèn LED trên mạch biểu thị quạt đang chạy. |
+| Từ 2.000 ADC trở lên | 🔴 Nguy hiểm | Kích hoạt còi và điều khiển hai relay để mô phỏng đóng van gas, ngắt nguồn điện. |
+
+**Ví dụ:** Khi tín hiệu tăng lên 1.500 ADC, mô hình bật quạt. Nếu tín hiệu tiếp tục tăng và chạm 2.000 ADC, hệ thống chuyển sang mức nguy hiểm. Tình huống ở Hình 1 minh họa mức cảnh báo này.
+
+## 🔌 Mạch mô phỏng trên Wokwi
+
+![Sơ đồ kết nối ESP32 với các cảm biến và thiết bị cảnh báo trên Wokwi](nhom11-canh-bao-gas-iot/images/mach-wokwi.png)
+
+*Hình 2. Để theo dõi luồng xử lý trên sơ đồ, bắt đầu từ MQ-2, lần theo dây tín hiệu đến ESP32, sau đó quan sát các đầu ra nối với còi và relay.*
+
+## 🧪 Phạm vi thử nghiệm
+
+Nhóm thực hiện đề tài trên Wokwi. Ảnh dashboard ghi nhận tình huống gas vượt ngưỡng trong mô phỏng. Mô hình hiện theo dõi tín hiệu gas, nhiệt độ, độ ẩm và lửa. Việc hiệu chuẩn MQ-2, thử nghiệm trên phần cứng thật và bổ sung cảm biến bụi mịn PM2.5 là các hướng phát triển tiếp theo.
+
+## 🗂️ Đối chiếu với mã nguồn
+
+| Muốn tìm hiểu | Mở tệp |
 | --- | --- |
-| [src/main.cpp](src/main.cpp) | Khởi tạo thiết bị, kết nối mạng và chạy vòng lặp chính. |
-| [include/config.h](include/config.h) | Chân GPIO, chu kỳ đọc và các ngưỡng dùng trong firmware. |
-| [src/logic.cpp](src/logic.cpp) | Xét mức cảnh báo và điều khiển thiết bị theo chế độ. |
-| [src/webserver](src/webserver) | Giao diện dashboard và API do ESP32 phục vụ. |
-| [src/firebase](src/firebase) | Kết nối và đồng bộ dữ liệu với Firebase. |
-| [diagram.json](diagram.json) | Linh kiện và dây nối trong Wokwi. |
+| Nhóm đặt ngưỡng gas và nhiệt độ ở đâu? | [include/config.h](nhom11-canh-bao-gas-iot/include/config.h) |
+| ESP32 quyết định bật còi, quạt và relay như thế nào? | [src/logic.cpp](nhom11-canh-bao-gas-iot/src/logic.cpp) |
+| Dashboard hiển thị dữ liệu ra sao? | [src/webserver](nhom11-canh-bao-gas-iot/src/webserver) |
+| ESP32 đồng bộ dữ liệu với Firebase như thế nào? | [src/firebase](nhom11-canh-bao-gas-iot/src/firebase) |
 
-**Nhóm thực hiện:** Vũ Nguyễn Minh Khôi, Huỳnh Thanh Tùng, Phạm Đoàn Gia Linh.  
-**Giảng viên hướng dẫn:** Thầy Võ Hoàng Hải.
+## 👥 Nhóm thực hiện
+
+| Thành viên | Mã số sinh viên |
+| --- | --- |
+| Vũ Nguyễn Minh Khôi | 2033230151 |
+| Huỳnh Thanh Tùng | 2033230269 |
+| Phạm Đoàn Gia Linh | 2033230162 |
+
+**Giảng viên hướng dẫn:** Thầy Võ Hoàng Hải
