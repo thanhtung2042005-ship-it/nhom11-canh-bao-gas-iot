@@ -1,0 +1,818 @@
+[
+    {
+        "id": "8e4269262149b6e0",
+        "type": "tab",
+        "label": "Flow 1",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "n11_tab_main",
+        "type": "tab",
+        "label": "NHÓM 11 · GIÁM SÁT GAS",
+        "disabled": false,
+        "info": "Node-RED dashboard cho hệ thống cảnh báo rò rỉ gas & cháy. Mở http://localhost:8180/",
+        "env": []
+    },
+    {
+        "id": "n11_tab_help",
+        "type": "tab",
+        "label": "HƯỚNG DẪN & CẤU HÌNH",
+        "disabled": false,
+        "info": "Cấu hình ESP32, Telegram và các endpoint.",
+        "env": []
+    },
+    {
+        "id": "n11_comment_main",
+        "type": "comment",
+        "z": "n11_tab_main",
+        "name": "NHÓM 11 · HỆ THỐNG CẢNH BÁO GAS & CHÁY",
+        "info": "1. Mở http://localhost:8180/ để xem dashboard.\n2. Mặc định nguồn = Tự động: thử ESP32/Wokwi tại http://127.0.0.1:8180, nếu không có thì dùng mô phỏng.\n3. Sửa địa chỉ ESP32 và Telegram trong node 'Nạp cấu hình'.\n4. Dashboard có sẵn mô phỏng để demo không cần phần cứng.",
+        "x": 20,
+        "y": 20,
+        "wires": []
+    },
+    {
+        "id": "n11_inject_config",
+        "type": "inject",
+        "z": "n11_tab_main",
+        "name": "Khởi tạo cấu hình",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.2,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 90,
+        "y": 100,
+        "wires": [
+            [
+                "n11_config"
+            ]
+        ]
+    },
+    {
+        "id": "n11_config",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Nạp cấu hình",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = defaultCfg();\n\n// ================= CHỈNH SỬA TẠI ĐÂY =================\n// Wokwi: http://127.0.0.1:8180 | ESP32 thật: http://192.168.x.x\ncfg.esp32Base = \"http://127.0.0.1:8180\";\n// Điền Telegram Bot Token + Chat ID để bật cảnh báo từ Node-RED.\n// Để trống nếu ESP32 đã tự gửi Telegram (tránh trùng tin nhắn).\ncfg.telegramToken = \"\";\ncfg.telegramChatId = \"\";\n// ======================================================\n\nflow.set(\"cfg\", cfg);\nflow.set(\"source\", \"auto\");\nflow.set(\"startedAt\", Date.now());\nflow.set(\"liveOnline\", false);\nflow.set(\"history\", []);\nflow.set(\"alertState\", {level:\"normal\", lastSent:0, flame:false, lastChange:Date.now()});\nflow.set(\"pollBusy\", false);\nconst sim = defaultSim();\nflow.set(\"sim\", sim);\nflow.set(\"snapshot\", computeDemo(sim, cfg));\nreturn {payload:{ok:true, message:\"Đã nạp cấu hình Nhóm 11\", esp32Base:cfg.esp32Base, telegram:!!(cfg.telegramToken && cfg.telegramChatId)}};\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 100,
+        "wires": [
+            [
+                "n11_debug_config"
+            ]
+        ]
+    },
+    {
+        "id": "n11_debug_config",
+        "type": "debug",
+        "z": "n11_tab_main",
+        "name": "Cấu hình đã nạp",
+        "active": false,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "x": 470,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "n11_inject_poll",
+        "type": "inject",
+        "z": "n11_tab_main",
+        "name": "Nhịp đọc 2 giây",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "2",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.6,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 20,
+        "y": 180,
+        "wires": [
+            [
+                "n11_poll_router"
+            ]
+        ]
+    },
+    {
+        "id": "n11_poll_router",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Chọn nguồn dữ liệu",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst source = flow.get(\"source\") || \"auto\";\nif (flow.get(\"pollBusy\")) return null;\nflow.set(\"pollBusy\", true);\nif (source === \"demo\") {\n  const sim = flow.get(\"sim\") || defaultSim();\n  return [null, {payload: computeDemo(sim, cfg), meta: {source:\"demo\", online:true}}];\n}\nconst base = String(cfg.esp32Base || \"\").replace(/\\/+$/, \"\");\nmsg.url = base + \"/api/data\";\nmsg.headers = {};\nmsg.requestTimeout = Math.max(1000, num(cfg.pollTimeoutMs, 4000));\nmsg.meta = {source: source === \"live\" ? \"live\" : \"auto\"};\nreturn [msg, null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 180,
+        "wires": [
+            [
+                "n11_http_live"
+            ],
+            [
+                "n11_demo_generator"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_live",
+        "type": "http request",
+        "z": "n11_tab_main",
+        "name": "ESP32 · GET /api/data",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": true,
+        "headers": [],
+        "x": 470,
+        "y": 150,
+        "wires": [
+            [
+                "n11_normalize_live"
+            ]
+        ]
+    },
+    {
+        "id": "n11_normalize_live",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Chuẩn hóa dữ liệu ESP32",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst data = normalizeLive(msg.payload, cfg);\nif (!data) {\n  node.error(\"ESP32 chưa sẵn sàng hoặc dữ liệu /api/data không hợp lệ\", msg);\n  return null;\n}\nflow.set(\"liveOnline\", true);\nmsg.payload = data;\nmsg.meta = {source:\"live\", online:true};\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 720,
+        "y": 150,
+        "wires": [
+            [
+                "n11_central"
+            ]
+        ]
+    },
+    {
+        "id": "n11_catch_live",
+        "type": "catch",
+        "z": "n11_tab_main",
+        "name": "Lỗi đọc ESP32",
+        "scope": [
+            "n11_http_live",
+            "n11_normalize_live"
+        ],
+        "uncaught": false,
+        "x": 470,
+        "y": 340,
+        "wires": [
+            [
+                "n11_error_handler"
+            ]
+        ]
+    },
+    {
+        "id": "n11_error_handler",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Xử lý mất kết nối",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst source = flow.get(\"source\") || \"auto\";\nflow.set(\"liveOnline\", false);\nif (source === \"demo\" || source === \"auto\") {\n  const sim = flow.get(\"sim\") || defaultSim();\n  const data = computeDemo(sim, cfg);\n  if (source === \"auto\") data.note = \"ESP32 không phản hồi – đang dùng mô phỏng dự phòng\";\n  msg.payload = data;\n  msg.meta = {source:\"demo\", online:true, fallback:source === \"auto\"};\n  return msg;\n}\nconst prev = flow.get(\"snapshot\") || defaultSnapshot(cfg);\nconst err = msg.error ? (msg.error.message || String(msg.error)) : \"\";\nconst data = Object.assign({}, prev, {\n  ok: true, online: false, source: \"live\", ts: Date.now(),\n  alert_msg: \"Mất kết nối ESP32 – đang thử lại...\",\n  wifi_connected: false,\n  note: \"Không đọc được /api/data\" + (err ? \": \" + err : \"\")\n});\nmsg.payload = data;\nmsg.meta = {source:\"live\", online:false};\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 720,
+        "y": 340,
+        "wires": [
+            [
+                "n11_central"
+            ]
+        ]
+    },
+    {
+        "id": "n11_demo_generator",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Tạo dữ liệu mô phỏng",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst sim = flow.get(\"sim\") || defaultSim();\nmsg.payload = computeDemo(sim, cfg);\nmsg.meta = {source:\"demo\", online:true};\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 720,
+        "y": 250,
+        "wires": [
+            [
+                "n11_central"
+            ]
+        ]
+    },
+    {
+        "id": "n11_central",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Xử lý trung tâm · cảnh báo",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst data = msg.payload;\nconst meta = msg.meta || {};\nif (!data || typeof data !== \"object\") {\n  flow.set(\"pollBusy\", false);\n  return null;\n}\ndata.online = !!meta.online;\ndata.source = meta.source || data.source || \"demo\";\ndata.ts = Date.now();\nif (meta.fallback) data.note = data.note || \"ESP32 không phản hồi – đang dùng mô phỏng dự phòng\";\n\nconst now = Date.now();\nconst st = flow.get(\"alertState\") || {level:\"normal\", lastSent:0, flame:false, lastChange:now};\nconst sev = LEVEL_SEV[data.alert_level] == null ? 0 : LEVEL_SEV[data.alert_level];\nconst prevSev = LEVEL_SEV[st.level] == null ? 0 : LEVEL_SEV[st.level];\nconst levelUp = sev > prevSev;\nconst levelDown = sev < prevSev;\nconst flameRising = !!data.flame && !st.flame;\n\nif (data.source === \"demo\") {\n  const sim = flow.get(\"sim\") || defaultSim();\n  let changed = false;\n  if (data.control_locked && sim.manualOverride) { sim.manualOverride = false; changed = true; }\n  if ((levelUp || flameRising) && sim.acknowledged) { sim.acknowledged = false; data.acknowledged = false; changed = true; }\n  if (data.alert_level === \"normal\" && sim.acknowledged) { sim.acknowledged = false; data.acknowledged = false; changed = true; }\n  if (changed) flow.set(\"sim\", sim);\n}\n\nflow.set(\"snapshot\", data);\nif (!data.online) {\n  flow.set(\"pollBusy\", false);\n  return [msg, null];\n}\n\nlet hist = flow.get(\"history\") || [];\nhist.push({t:data.ts, gas:data.gas, temp:data.temp, humidity:data.humidity, flame:data.flame, level:data.alert_level});\nconst max = Math.max(30, num(cfg.historyMax, 180));\nif (hist.length > max) hist = hist.slice(-max);\nflow.set(\"history\", hist);\n\nconst ack = !!data.acknowledged;\nlet sendKind = null;\nif (levelUp) sendKind = \"alert\";\nelse if (flameRising && !ack) sendKind = \"alert\";\nelse if (data.alert_level === \"warning\" && !ack && now - (st.lastSent || 0) >= num(cfg.warningRepeatSec, 15) * 1000) sendKind = \"alert\";\nelse if ((data.alert_level === \"danger\" || data.alert_level === \"emergency\") && !ack && now - (st.lastSent || 0) >= num(cfg.criticalRepeatSec, 60) * 1000) sendKind = \"alert\";\nelse if (levelDown && sev === 0 && prevSev > 0) sendKind = \"recovery\";\n\nst.level = data.alert_level;\nst.flame = !!data.flame;\nif (levelUp || levelDown) st.lastChange = now;\nif (sendKind) st.lastSent = now;\nflow.set(\"alertState\", st);\n\nlet tg = null;\nif (sendKind && cfg.telegramToken && cfg.telegramChatId) {\n  const mode = data.mode === \"active\" ? \"Trong ca nấu\" : \"Ngoài ca nấu\";\n  const source = data.source === \"demo\" ? \"Mô phỏng Node-RED\" : \"ESP32 / Wokwi\";\n  const time = new Date(now).toLocaleString(\"vi-VN\");\n  const action = data.control_locked\n    ? \"Đã khóa van gas, ngắt nguồn điện, bật quạt thông gió và còi báo động.\"\n    : (data.alert_level === \"warning\"\n      ? \"Đã bật quạt thông gió; van gas và nguồn điện vẫn hoạt động.\"\n      : \"Hệ thống đang giám sát bình thường.\");\n  if (sendKind === \"recovery\") {\n    tg = \"✅ <b>HỆ THỐNG ĐÃ PHỤC HỒI</b>\\n\"\n      + \"Mức cảnh báo: <b>Bình thường</b>\\n\"\n      + \"⛽ Gas: <b>\" + data.gas + \" ppm</b> | 🌡️ Nhiệt: <b>\" + data.temp + \"°C</b>\\n\"\n      + \"🔥 Lửa: <b>\" + (data.flame ? \"CÓ\" : \"Không\") + \"</b>\\n\"\n      + \"🤖 Chế độ: \" + mode + \"\\n\"\n      + \"📍 Nguồn: \" + source + \"\\n\"\n      + \"🕒 Thời gian: \" + time;\n  } else {\n    const title = data.alert_level === \"emergency\" ? \"🚨 KHẨN CẤP – NGOÀI CA NẤU\" : (data.alert_level === \"danger\" ? \"🚨 NGUY HIỂM – CẤP 2\" : \"⚠️ CẢNH BÁO – CẤP 1\");\n    tg = \"<b>\" + title + \"</b>\\n\"\n      + \"⛽ Gas: <b>\" + data.gas + \" ppm</b>\\n\"\n      + \"🌡️ Nhiệt độ: <b>\" + data.temp + \"°C</b>\\n\"\n      + \"💧 Độ ẩm: \" + data.humidity + \"%\\n\"\n      + \"🔥 Lửa: <b>\" + (data.flame ? \"CÓ\" : \"Không\") + \"</b>\\n\"\n      + \"🤖 Chế độ: \" + mode + \"\\n\"\n      + \"🔒 Hành động: \" + action + \"\\n\"\n      + \"📍 Nguồn: \" + source + \"\\n\"\n      + \"🕒 Thời gian: \" + time;\n    if (data.alert_msg) tg += \"\\n📝 \" + data.alert_msg;\n  }\n}\n\nflow.set(\"pollBusy\", false);\nif (tg) {\n  return [msg, {\n    _n11_telegram: true,\n    chatId: cfg.telegramChatId,\n    token: cfg.telegramToken,\n    text: tg,\n    topic: \"telegram\",\n    payload: {chat_id: cfg.telegramChatId, text: tg, parse_mode: \"HTML\", disable_web_page_preview: true}\n  }];\n}\nreturn [msg, null];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 970,
+        "y": 200,
+        "wires": [
+            [
+                "n11_debug_snapshot"
+            ],
+            [
+                "n11_telegram_prep"
+            ]
+        ]
+    },
+    {
+        "id": "n11_catch_central",
+        "type": "catch",
+        "z": "n11_tab_main",
+        "name": "Lỗi xử lý trung tâm",
+        "scope": [
+            "n11_central"
+        ],
+        "uncaught": false,
+        "x": 970,
+        "y": 340,
+        "wires": [
+            [
+                "n11_reset_error"
+            ]
+        ]
+    },
+    {
+        "id": "n11_reset_error",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Mở khóa nhịp đọc",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nflow.set(\"pollBusy\", false);\nreturn {payload:{ok:false, error: msg.error ? (msg.error.message || String(msg.error)) : \"Lỗi xử lý trung tâm\"}};\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1220,
+        "y": 340,
+        "wires": [
+            [
+                "n11_debug_error"
+            ]
+        ]
+    },
+    {
+        "id": "n11_debug_error",
+        "type": "debug",
+        "z": "n11_tab_main",
+        "name": "Lỗi xử lý",
+        "active": false,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "x": 1470,
+        "y": 340,
+        "wires": []
+    },
+    {
+        "id": "n11_debug_snapshot",
+        "type": "debug",
+        "z": "n11_tab_main",
+        "name": "Snapshot mới nhất",
+        "active": false,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "x": 1220,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "n11_telegram_prep",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Chuẩn bị Telegram",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nif (!msg || !msg.token || !msg.chatId) return null;\nconst token = String(msg.token).trim();\nconst chatId = String(msg.chatId).trim();\nif (!token || !chatId) return null;\nmsg.url = \"https://api.telegram.org/bot\" + token + \"/sendMessage\";\nmsg.headers = {\"Content-Type\":\"application/json\"};\nmsg.requestTimeout = 8000;\nmsg.payload = {chat_id: chatId, text: msg.text, parse_mode: \"HTML\", disable_web_page_preview: true};\ndelete msg.token;\ndelete msg.chatId;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1220,
+        "y": 260,
+        "wires": [
+            [
+                "n11_http_telegram"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_telegram",
+        "type": "http request",
+        "z": "n11_tab_main",
+        "name": "Telegram · sendMessage",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 1470,
+        "y": 260,
+        "wires": [
+            [
+                "n11_debug_telegram"
+            ]
+        ]
+    },
+    {
+        "id": "n11_debug_telegram",
+        "type": "debug",
+        "z": "n11_tab_main",
+        "name": "Kết quả Telegram",
+        "active": false,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "x": 1720,
+        "y": 260,
+        "wires": []
+    },
+    {
+        "id": "n11_http_in_page",
+        "type": "http in",
+        "z": "n11_tab_main",
+        "name": "Mở dashboard",
+        "url": "/nhom11",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 20,
+        "y": 430,
+        "wires": [
+            [
+                "n11_template_page"
+            ]
+        ]
+    },
+    {
+        "id": "n11_template_page",
+        "type": "template",
+        "z": "n11_tab_main",
+        "name": "Giao diện Nhóm 11",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "plain",
+        "template": "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Nhóm 11 · Cảnh báo Gas &amp; Cháy</title>\n<style>\n:root{--bg:#050d0b;--panel:#0b1a16;--panel2:#0f241e;--line:#1b3a31;--text:#e8f6f1;--muted:#8aaea3;--green:#2ee6a0;--amber:#ffc857;--red:#ff5d6c;--blue:#54c8ff;--radius:18px;--shadow:0 18px 50px rgba(0,0,0,.35)}\n*{box-sizing:border-box}\nhtml,body{margin:0;min-height:100%}\nbody{background:radial-gradient(1100px 650px at 8% -10%,#12352b 0%,var(--bg) 45%,#030807 100%);color:var(--text);font:14px/1.5 system-ui,-apple-system,\"Segoe UI\",Roboto,Arial,sans-serif;padding:18px}\nbody::before{content:\"\";position:fixed;inset:0;background-image:linear-gradient(rgba(46,230,160,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(46,230,160,.03) 1px,transparent 1px);background-size:42px 42px;pointer-events:none}\n.app{max-width:1320px;margin:0 auto;position:relative}\n.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:14px}\n.brand{display:flex;align-items:center;gap:14px}\n.logo{width:52px;height:52px;border-radius:15px;background:linear-gradient(135deg,#2ee6a0,#0f9d6a);color:#04110d;font-weight:900;font-size:20px;display:grid;place-items:center;box-shadow:0 0 30px rgba(46,230,160,.35)}\nh1{font-size:clamp(17px,2vw,24px);letter-spacing:.04em;margin:0}\n.brand p{margin:2px 0 0;color:var(--muted);font-size:12px}\n.top-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}\n.pill{display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:rgba(255,255,255,.03);padding:7px 11px;border-radius:999px;font-size:12px;color:var(--muted)}\n.pill .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}\n.pill.ok{border-color:rgba(46,230,160,.4);color:var(--green)}\n.pill.ok .dot{background:var(--green);box-shadow:0 0 10px var(--green)}\n.pill.bad{border-color:rgba(255,93,108,.45);color:var(--red)}\n.pill.bad .dot{background:var(--red);box-shadow:0 0 10px var(--red)}\n.clock{font-variant-numeric:tabular-nums;color:var(--text);background:#0a1713;border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-size:12px}\n.banner{display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:16px;border:1px solid var(--line);background:linear-gradient(90deg,rgba(46,230,160,.12),rgba(46,230,160,.02));margin-bottom:14px;transition:.3s}\n.banner-icon{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:rgba(46,230,160,.18);color:var(--green);font-weight:900;font-size:18px;flex:0 0 auto}\n.banner strong{display:block;font-size:15px;letter-spacing:.03em}\n.banner span{display:block;color:var(--muted);font-size:12px;margin-top:1px}\n.banner-time{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}\n.banner.warning{border-color:rgba(255,200,87,.45);background:linear-gradient(90deg,rgba(255,200,87,.15),rgba(255,200,87,.02))}\n.banner.warning .banner-icon{background:rgba(255,200,87,.18);color:var(--amber)}\n.banner.danger,.banner.emergency{border-color:rgba(255,93,108,.5);background:linear-gradient(90deg,rgba(255,93,108,.18),rgba(255,93,108,.02));animation:alertPulse 1.6s infinite}\n.banner.danger .banner-icon,.banner.emergency .banner-icon{background:rgba(255,93,108,.2);color:var(--red)}\n.banner.offline{border-color:var(--line);background:rgba(255,255,255,.03)}\n.banner.offline .banner-icon{background:rgba(138,174,163,.15);color:var(--muted)}\n.grid{display:grid;gap:14px}\n.sensors{grid-template-columns:repeat(4,minmax(0,1fr))}\n.two{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px}\n.card{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);position:relative;overflow:hidden}\n.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:10px}\n.tag{background:rgba(255,255,255,.05);border:1px solid var(--line);padding:3px 8px;border-radius:999px;font-size:10px;letter-spacing:.03em;text-transform:none;color:var(--muted);white-space:nowrap}\n.gauge{position:relative;width:min(180px,100%);aspect-ratio:1;margin:0 auto}\n.gauge svg{width:100%;height:100%;transform:rotate(-90deg)}\n.gauge-bg{fill:none;stroke:#14312a;stroke-width:11}\n.gauge-fg{fill:none;stroke:var(--green);stroke-width:11;stroke-linecap:round;stroke-dasharray:351.86;stroke-dashoffset:351.86;transition:stroke-dashoffset .7s cubic-bezier(.2,.8,.2,1),stroke .3s}\n.gauge-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}\n.gauge-center strong{font-size:clamp(28px,3vw,38px);line-height:1;font-variant-numeric:tabular-nums}\n.gauge-center small{color:var(--muted);font-size:11px;letter-spacing:.14em;text-transform:uppercase}\n.gauge-foot{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px;margin-top:6px}\n.gauge-foot b{color:var(--text)}\n.flame-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:190px;gap:6px}\n.flame-icon{font-size:74px;line-height:1;filter:grayscale(1) brightness(.6) opacity(.4);transition:.3s}\n.flame-card.on .flame-icon{filter:none;animation:flamePulse 1.1s ease-in-out infinite;text-shadow:0 0 30px rgba(255,93,108,.65)}\n.flame-status{font-weight:800;letter-spacing:.06em;color:var(--muted);font-size:13px}\n.flame-card.on .flame-status{color:var(--red)}\n.flame-note{color:var(--muted);font-size:10px;text-align:center}\n.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}\n.stat{background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05);border-radius:12px;padding:9px 11px;min-width:0}\n.stat small{display:block;color:var(--muted);font-size:10px;margin-bottom:2px}\n.stat strong{font-size:13px;font-weight:650;word-break:break-word}\n.control-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)}\n.control-row:last-child{border-bottom:0}\n.control-row strong{display:block;font-size:13px}\n.control-row small{color:var(--muted);font-size:10px}\n.switch{width:54px;height:30px;border-radius:999px;border:1px solid var(--line);background:#132a24;position:relative;cursor:pointer;transition:.25s;flex:0 0 auto;padding:0}\n.switch::after{content:\"\";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#6e8b82;transition:.25s}\n.switch[aria-checked=\"true\"]{background:rgba(46,230,160,.25);border-color:rgba(46,230,160,.55)}\n.switch[aria-checked=\"true\"]::after{left:27px;background:var(--green);box-shadow:0 0 14px rgba(46,230,160,.6)}\n.switch:disabled{opacity:.4;cursor:not-allowed}\n.mode-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.06);font-size:12px;color:var(--muted)}\nselect{background:#0a1814;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:7px 9px;font:inherit;font-size:12px;min-width:150px;max-width:100%}\n.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}\n.btn{border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--text);border-radius:10px;padding:8px 11px;font:inherit;font-size:11px;font-weight:650;cursor:pointer;transition:.2s}\n.btn:hover:not(:disabled){background:rgba(255,255,255,.08);transform:translateY(-1px)}\n.btn:disabled{opacity:.35;cursor:not-allowed}\n.btn.amber{border-color:rgba(255,200,87,.4);color:var(--amber)}\n.btn.danger{border-color:rgba(255,93,108,.4);color:var(--red)}\n.chart-title{color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase;margin:8px 0 2px}\n.chart-wrap{position:relative;height:135px}\ncanvas{width:100%;height:100%;display:block}\n.field{margin-bottom:9px}\n.field label{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);margin-bottom:4px}\n.field label b{color:var(--text);font-weight:650}\ninput[type=range]{width:100%;accent-color:var(--green);margin:0}\n.check{display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0 10px;color:var(--text)}\n.check input{accent-color:var(--red)}\n.scenarios{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}\n.scenarios button{border:1px solid var(--line);background:rgba(255,255,255,.035);color:var(--text);border-radius:9px;padding:7px 5px;font:inherit;font-size:10px;cursor:pointer;transition:.2s}\n.scenarios button:hover{background:rgba(46,230,160,.12);border-color:rgba(46,230,160,.4)}\n.hint{color:var(--muted);font-size:10px;line-height:1.45;margin:10px 0 0}\n.hint b{color:var(--text)}\n.sim-disabled{opacity:.55}\nfooter{color:var(--muted);text-align:center;font-size:11px;padding:18px 0 6px}\n#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:50}\n.toast{background:#0d211b;border:1px solid var(--line);border-left:4px solid var(--green);color:var(--text);padding:10px 13px;border-radius:10px;box-shadow:var(--shadow);font-size:12px;max-width:340px;animation:slideIn .25s ease}\n.toast.error{border-left-color:var(--red)}\n@keyframes alertPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,93,108,.0)}50%{box-shadow:0 0 0 5px rgba(255,93,108,.08)}}\n@keyframes flamePulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}\n@keyframes slideIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}\n:focus-visible{outline:2px solid var(--green);outline-offset:2px}\n@media(max-width:1100px){.sensors{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}\n@media(max-width:680px){body{padding:10px}.sensors{grid-template-columns:1fr}.scenarios{grid-template-columns:repeat(2,1fr)}.stat-grid{grid-template-columns:1fr}.banner{flex-wrap:wrap}.banner-time{margin-left:0}}\n</style>\n</head>\n<body>\n<div class=\"app\">\n  <header class=\"topbar\">\n    <div class=\"brand\">\n      <div class=\"logo\">11</div>\n      <div><h1>HỆ THỐNG CẢNH BÁO GAS &amp; CHÁY</h1><p>Nhóm 11 · ESP32 · MQ-2 · DHT22 · Cảm biến lửa</p></div>\n    </div>\n    <div class=\"top-right\">\n      <div class=\"pill\" id=\"sourceBadge\"><span class=\"dot\"></span><span id=\"sourceBadgeText\">Đang tải...</span></div>\n      <div class=\"pill\" id=\"connBadge\"><span class=\"dot\"></span><span id=\"connBadgeText\">Kết nối Node-RED</span></div>\n      <div class=\"clock\" id=\"clock\">--:--:--</div>\n    </div>\n  </header>\n\n  <div id=\"banner\" class=\"banner normal\" role=\"status\" aria-live=\"polite\">\n    <div class=\"banner-icon\" id=\"bannerIcon\">✓</div>\n    <div><strong id=\"bannerTitle\">HỆ THỐNG BÌNH THƯỜNG</strong><span id=\"bannerMsg\">Đang kết nối tới Node-RED...</span></div>\n    <div class=\"banner-time\" id=\"bannerTime\"></div>\n  </div>\n\n  <main>\n    <section class=\"grid sensors\">\n      <article class=\"card\">\n        <div class=\"card-head\"><span>Khí gas</span><span class=\"tag\">MQ-2</span></div>\n        <div class=\"gauge\">\n          <svg viewBox=\"0 0 140 140\" aria-hidden=\"true\"><circle class=\"gauge-bg\" cx=\"70\" cy=\"70\" r=\"56\"></circle><circle class=\"gauge-fg\" id=\"gasArc\" cx=\"70\" cy=\"70\" r=\"56\"></circle></svg>\n          <div class=\"gauge-center\"><strong id=\"gasValue\">--</strong><small>ppm</small></div>\n        </div>\n        <div class=\"gauge-foot\"><span>Cấp 1: <b id=\"gasWarnLabel\">1000</b></span><span>Cấp 2: <b id=\"gasDangerLabel\">2000</b></span></div>\n      </article>\n      <article class=\"card\">\n        <div class=\"card-head\"><span>Nhiệt độ</span><span class=\"tag\">DHT22</span></div>\n        <div class=\"gauge\">\n          <svg viewBox=\"0 0 140 140\" aria-hidden=\"true\"><circle class=\"gauge-bg\" cx=\"70\" cy=\"70\" r=\"56\"></circle><circle class=\"gauge-fg\" id=\"tempArc\" cx=\"70\" cy=\"70\" r=\"56\"></circle></svg>\n          <div class=\"gauge-center\"><strong id=\"tempValue\">--</strong><small>°C</small></div>\n        </div>\n        <div class=\"gauge-foot\"><span>Cảnh báo: <b id=\"tempWarnLabel\">60</b></span><span>Nguy hiểm: <b id=\"tempDangerLabel\">67</b></span></div>\n      </article>\n      <article class=\"card\">\n        <div class=\"card-head\"><span>Độ ẩm</span><span class=\"tag\">DHT22</span></div>\n        <div class=\"gauge\">\n          <svg viewBox=\"0 0 140 140\" aria-hidden=\"true\"><circle class=\"gauge-bg\" cx=\"70\" cy=\"70\" r=\"56\"></circle><circle class=\"gauge-fg\" id=\"humArc\" cx=\"70\" cy=\"70\" r=\"56\"></circle></svg>\n          <div class=\"gauge-center\"><strong id=\"humValue\">--</strong><small>%</small></div>\n        </div>\n        <div class=\"gauge-foot\"><span>Dải đo: 0–100%</span><span>DHT22</span></div>\n      </article>\n      <article class=\"card flame-card\" id=\"flameCard\">\n        <div class=\"card-head\"><span>Cảm biến lửa</span><span class=\"tag\">GPIO 15</span></div>\n        <div class=\"flame-wrap\">\n          <div class=\"flame-icon\">🔥</div>\n          <div class=\"flame-status\" id=\"flameStatus\">KHÔNG PHÁT HIỆN</div>\n          <div class=\"flame-note\" id=\"flameNote\">Tín hiệu hồng ngoại 760–1100 nm</div>\n        </div>\n      </article>\n    </section>\n\n    <section class=\"grid two\">\n      <article class=\"card\">\n        <div class=\"card-head\"><span>Trạng thái hệ thống</span><span class=\"tag\" id=\"modeTag\">--</span></div>\n        <div class=\"stat-grid\">\n          <div class=\"stat\"><small>Mức cảnh báo</small><strong id=\"alertLevel\">--</strong></div>\n          <div class=\"stat\"><small>Chế độ vận hành</small><strong id=\"modeText\">--</strong></div>\n          <div class=\"stat\"><small>Nguồn dữ liệu</small><strong id=\"sourceText\">--</strong></div>\n          <div class=\"stat\"><small>Thời gian chạy</small><strong id=\"uptime\">--</strong></div>\n          <div class=\"stat\"><small>WiFi</small><strong id=\"wifiText\">--</strong></div>\n          <div class=\"stat\"><small>Firebase</small><strong id=\"fbText\">--</strong></div>\n          <div class=\"stat\"><small>Cập nhật lúc</small><strong id=\"lastUpdate\">--</strong></div>\n          <div class=\"stat\"><small>Địa chỉ ESP32</small><strong id=\"ipText\">--</strong></div>\n        </div>\n      </article>\n\n      <article class=\"card\">\n        <div class=\"card-head\"><span>Điều khiển thiết bị</span><span class=\"tag\" id=\"lockTag\">--</span></div>\n        <div class=\"control-list\">\n          <div class=\"control-row\"><div><strong>Van gas</strong><small>Relay 1 · GPIO 25</small></div><button class=\"switch\" data-device=\"valve\" role=\"switch\" aria-checked=\"true\" aria-label=\"Van gas\"></button></div>\n          <div class=\"control-row\"><div><strong>Nguồn điện</strong><small>Relay 2 · GPIO 26</small></div><button class=\"switch\" data-device=\"power\" role=\"switch\" aria-checked=\"true\" aria-label=\"Nguồn điện\"></button></div>\n          <div class=\"control-row\"><div><strong>Còi báo động</strong><small>Buzzer · GPIO 27</small></div><button class=\"switch\" data-device=\"buzzer\" role=\"switch\" aria-checked=\"false\" aria-label=\"Còi báo động\"></button></div>\n          <div class=\"control-row\"><div><strong>Quạt thông gió</strong><small>LED đỏ · GPIO 13</small></div><button class=\"switch\" data-device=\"fan\" role=\"switch\" aria-checked=\"false\" aria-label=\"Quạt thông gió\"></button></div>\n        </div>\n        <div class=\"mode-row\"><label for=\"modeSelect\">Chế độ vận hành</label><select id=\"modeSelect\"><option value=\"auto\">Tự động theo giờ</option><option value=\"active\">Trong ca nấu</option><option value=\"idle\">Ngoài ca nấu</option></select></div>\n        <div class=\"actions\">\n          <button class=\"btn amber\" id=\"btnAck\">Xác nhận cảnh báo</button>\n          <button class=\"btn\" id=\"btnResetOverride\">Khôi phục tự động</button>\n          <button class=\"btn danger\" id=\"btnResetNormal\">Về bình thường</button>\n        </div>\n      </article>\n    </section>\n\n    <section class=\"grid two\">\n      <article class=\"card\">\n        <div class=\"card-head\"><span>Lịch sử cảm biến</span><span class=\"tag\">6 phút gần nhất</span></div>\n        <div class=\"chart-title\">Khí gas (ppm)</div>\n        <div class=\"chart-wrap\"><canvas id=\"gasChart\"></canvas></div>\n        <div class=\"chart-title\">Nhiệt độ (°C)</div>\n        <div class=\"chart-wrap\"><canvas id=\"tempChart\"></canvas></div>\n      </article>\n\n      <article class=\"card\" id=\"simCard\">\n        <div class=\"card-head\"><span>Mô phỏng &amp; nguồn dữ liệu</span><span class=\"tag\" id=\"simTag\">--</span></div>\n        <div class=\"field\"><label for=\"sourceSelect\">Nguồn dữ liệu</label><select id=\"sourceSelect\"><option value=\"auto\">Tự động (ESP32 → mô phỏng)</option><option value=\"live\">ESP32 / Wokwi</option><option value=\"demo\">Mô phỏng trong Node-RED</option></select></div>\n        <div class=\"field\"><label for=\"simGas\">Khí gas <b><span id=\"simGasVal\">450</span> ppm</b></label><input type=\"range\" id=\"simGas\" min=\"0\" max=\"4095\" step=\"10\" value=\"450\"></div>\n        <div class=\"field\"><label for=\"simTemp\">Nhiệt độ <b><span id=\"simTempVal\">30</span> °C</b></label><input type=\"range\" id=\"simTemp\" min=\"0\" max=\"100\" step=\"0.5\" value=\"30\"></div>\n        <div class=\"field\"><label for=\"simHum\">Độ ẩm <b><span id=\"simHumVal\">65</span> %</b></label><input type=\"range\" id=\"simHum\" min=\"0\" max=\"100\" step=\"1\" value=\"65\"></div>\n        <div class=\"field\"><label for=\"simMode\">Chế độ mô phỏng</label><select id=\"simMode\"><option value=\"active\">Trong ca nấu</option><option value=\"idle\">Ngoài ca nấu</option><option value=\"auto\">Tự động</option></select></div>\n        <label class=\"check\"><input type=\"checkbox\" id=\"simFlame\"> Phát hiện lửa</label>\n        <div class=\"scenarios\">\n          <button data-scenario=\"normal\">Bình thường</button>\n          <button data-scenario=\"warn\">Cảnh báo cấp 1</button>\n          <button data-scenario=\"danger\">Nguy hiểm</button>\n          <button data-scenario=\"fire\">Có lửa</button>\n          <button data-scenario=\"hot\">Quá nhiệt</button>\n          <button data-scenario=\"idle\">Ngoài ca nấu</button>\n        </div>\n        <p class=\"hint\">Bảng mô phỏng chỉ có tác dụng khi nguồn dữ liệu là <b>Mô phỏng</b>. Chọn kịch bản sẽ tự chuyển sang chế độ mô phỏng.</p>\n      </article>\n    </section>\n  </main>\n  <footer>Đồ án IoT · Nhóm 11 · Hệ thống cảnh báo rò rỉ gas &amp; chất lượng không khí · 2026</footer>\n</div>\n<div id=\"toasts\"></div>\n<script>\n(function(){\n\"use strict\";\nvar $=function(id){return document.getElementById(id);};\nvar BASE=location.pathname.replace(/\\/+$/,\"\");\nvar LEVELS={normal:{text:\"Bình thường\",cls:\"normal\",icon:\"✓\"},warning:{text:\"Cảnh báo cấp 1\",cls:\"warning\",icon:\"!\"},danger:{text:\"Nguy hiểm cấp 2\",cls:\"danger\",icon:\"!\"},emergency:{text:\"Khẩn cấp\",cls:\"emergency\",icon:\"!\"}};\nvar SCENARIOS={normal:{gas:450,temp:30,humidity:65,flame:false,mode:\"active\"},warn:{gas:1500,temp:30,humidity:65,flame:false,mode:\"active\"},danger:{gas:2500,temp:30,humidity:65,flame:false,mode:\"active\"},fire:{gas:500,temp:30,humidity:65,flame:true,mode:\"active\"},hot:{gas:500,temp:70,humidity:65,flame:false,mode:\"active\"},idle:{gas:1500,temp:30,humidity:65,flame:false,mode:\"idle\"}};\nvar state={data:{},history:[],thresholds:{},selected_source:\"auto\"};\nvar timer=null;\nfunction fmtTime(ts){return ts?new Date(ts).toLocaleTimeString(\"vi-VN\"):\"--\";}\nfunction fmtUptime(s){s=Math.max(0,Number(s)||0);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=Math.floor(s%60);return (h<10?\"0\":\"\")+h+\":\"+(m<10?\"0\":\"\")+m+\":\"+(x<10?\"0\":\"\")+x;}\nfunction gasColor(v,t){if(v>=(t.gas_danger||2000))return \"var(--red)\";if(v>=(t.gas_warn||1000))return \"var(--amber)\";return \"var(--green)\";}\nfunction tempColor(v,t){if(v>=(t.temp_danger||67))return \"var(--red)\";if(v>=(t.temp_warn||60))return \"var(--amber)\";return \"var(--blue)\";}\nfunction setGauge(prefix,value,max,color){var arc=$(prefix+\"Arc\");if(!arc)return;var r=56,c=2*Math.PI*r,p=Math.max(0,Math.min(1,(Number(value)||0)/max));arc.style.strokeDasharray=c;arc.style.strokeDashoffset=c*(1-p);arc.style.stroke=color;}\nfunction sw(device){return document.querySelector('.switch[data-device=\"'+device+'\"]');}\nfunction setSwitch(device,on){var el=sw(device);if(el)el.setAttribute(\"aria-checked\",on?\"true\":\"false\");}\nfunction disable(el,on){if(el)el.disabled=!!on;}\nfunction toast(msg,type){var box=document.createElement(\"div\");box.className=\"toast\"+(type===\"error\"?\" error\":\"\");box.textContent=msg;$(\"toasts\").appendChild(box);setTimeout(function(){box.remove();},3200);}\nfunction render(j){\n  var d=j.data||{},t=j.thresholds||{};\n  state={data:d,history:j.history||[],thresholds:t,selected_source:j.selected_source||\"auto\"};\n  $(\"gasWarnLabel\").textContent=t.gas_warn==null?1000:t.gas_warn;\n  $(\"gasDangerLabel\").textContent=t.gas_danger==null?2000:t.gas_danger;\n  $(\"tempWarnLabel\").textContent=t.temp_warn==null?60:t.temp_warn;\n  $(\"tempDangerLabel\").textContent=t.temp_danger==null?67:t.temp_danger;\n  var gas=Number(d.gas)||0,temp=Number(d.temp)||0,hum=Number(d.humidity)||0;\n  $(\"gasValue\").textContent=d.gas==null?\"--\":Math.round(gas);\n  $(\"tempValue\").textContent=d.temp==null?\"--\":temp.toFixed(1);\n  $(\"humValue\").textContent=d.humidity==null?\"--\":Math.round(hum);\n  setGauge(\"gas\",gas,4095,gasColor(gas,t));\n  setGauge(\"temp\",temp,100,tempColor(temp,t));\n  setGauge(\"hum\",hum,100,\"var(--blue)\");\n  var flame=!!d.flame;\n  $(\"flameCard\").classList.toggle(\"on\",flame);\n  $(\"flameStatus\").textContent=flame?\"PHÁT HIỆN LỬA\":\"KHÔNG PHÁT HIỆN\";\n  $(\"flameNote\").textContent=flame?\"Nguy cơ cháy – hệ thống đã kích hoạt bảo vệ\":\"Tín hiệu hồng ngoại 760–1100 nm\";\n  renderBanner(d);\n  $(\"alertLevel\").textContent=(LEVELS[d.alert_level]||LEVELS.normal).text;\n  $(\"modeText\").textContent=d.mode===\"active\"?\"Trong ca nấu\":\"Ngoài ca nấu\";\n  $(\"modeTag\").textContent=d.mode===\"active\"?\"CA NẤU\":\"NGOÀI CA\";\n  $(\"sourceText\").textContent=d.source===\"demo\"?\"Mô phỏng Node-RED\":\"ESP32 / Wokwi\";\n  $(\"uptime\").textContent=fmtUptime(d.uptime);\n  $(\"wifiText\").textContent=d.source===\"demo\"?\"Mô phỏng\":(d.wifi_connected?\"Đã kết nối (\"+(d.wifi_rssi||0)+\" dBm)\":\"Mất kết nối\");\n  $(\"fbText\").textContent=d.source===\"demo\"?\"Không áp dụng\":(d.firebase_ready?\"Sẵn sàng\":\"Chưa kết nối\");\n  $(\"lastUpdate\").textContent=fmtTime(d.ts);\n  $(\"ipText\").textContent=d.ip||(d.source===\"demo\"?\"Mô phỏng\":\"--\");\n  setSwitch(\"valve\",!!d.valve);setSwitch(\"power\",!!d.power);setSwitch(\"buzzer\",!!d.buzzer);setSwitch(\"fan\",!!d.fan);\n  var locked=!!d.control_locked;\n  $(\"lockTag\").textContent=locked?\"ĐANG KHÓA AN TOÀN\":\"ĐIỀU KHIỂN ĐƯỢC\";\n  $(\"lockTag\").style.color=locked?\"var(--red)\":\"var(--muted)\";\n  disable(sw(\"valve\"),locked);disable(sw(\"power\"),locked);disable(sw(\"buzzer\"),locked&&flame);\n  $(\"modeSelect\").value=d.mode_setting||\"auto\";\n  $(\"btnAck\").disabled=d.alert_level===\"normal\"||!!d.acknowledged;\n  $(\"btnResetOverride\").disabled=!d.manual_override;\n  var selected=state.selected_source,actual=d.source===\"demo\"?\"Mô phỏng\":\"ESP32\";\n  $(\"sourceBadgeText\").textContent=selected===\"auto\"?\"Tự động → \"+actual:(selected===\"live\"?\"ESP32 / Wokwi\":\"Mô phỏng\");\n  $(\"sourceBadge\").className=\"pill \"+(d.online?\"ok\":\"bad\");\n  $(\"connBadge\").className=\"pill \"+(d.online?\"ok\":\"bad\");\n  $(\"connBadgeText\").textContent=d.online?\"Đang nhận dữ liệu\":\"Mất kết nối\";\n  $(\"simTag\").textContent=selected===\"demo\"?\"ĐANG BẬT\":(selected===\"auto\"&&d.source===\"demo\"?\"DỰ PHÒNG\":\"CHỈ XEM\");\n  $(\"sourceSelect\").value=selected;\n  var simOn=selected===\"demo\"||(selected===\"auto\"&&d.source===\"demo\");\n  $(\"simCard\").classList.toggle(\"sim-disabled\",!simOn);\n  [\"simGas\",\"simTemp\",\"simHum\",\"simMode\",\"simFlame\"].forEach(function(id){disable($(id),!simOn);});\n  if(simOn){\n    if(document.activeElement!==$(\"simGas\"))$(\"simGas\").value=Math.round(gas);\n    if(document.activeElement!==$(\"simTemp\"))$(\"simTemp\").value=temp;\n    if(document.activeElement!==$(\"simHum\"))$(\"simHum\").value=Math.round(hum);\n    if(document.activeElement!==$(\"simFlame\"))$(\"simFlame\").checked=flame;\n    if(document.activeElement!==$(\"simMode\"))$(\"simMode\").value=d.mode||\"active\";\n    updateSimLabels();\n  }\n  drawCharts();\n}\nfunction renderBanner(d){\n  var level=d.online?(LEVELS[d.alert_level]||LEVELS.normal):{text:\"Mất kết nối\",cls:\"offline\",icon:\"×\"};\n  $(\"banner\").className=\"banner \"+level.cls;\n  $(\"bannerIcon\").textContent=level.icon;\n  var title=d.online?(d.alert_level===\"normal\"?\"HỆ THỐNG BÌNH THƯỜNG\":level.text.toUpperCase()):\"MẤT KẾT NỐI ESP32\";\n  $(\"bannerTitle\").textContent=title;\n  var msg=d.alert_msg||(d.alert_level===\"normal\"?\"Không phát hiện nguy hiểm. Hệ thống đang giám sát 24/7.\":\"\");\n  if(!d.online)msg=\"Đang thử kết nối lại... \"+(d.note||\"\");\n  else if(d.source===\"demo\")msg=(msg?msg+\" · \":\"\")+\"Nguồn: mô phỏng Node-RED\";\n  $(\"bannerMsg\").textContent=msg;\n  $(\"bannerTime\").textContent=fmtTime(d.ts);\n}\nfunction updateSimLabels(){\n  $(\"simGasVal\").textContent=$(\"simGas\").value;\n  $(\"simTempVal\").textContent=Number($(\"simTemp\").value).toFixed(1);\n  $(\"simHumVal\").textContent=$(\"simHum\").value;\n}\nfunction drawCharts(){\n  var hist=state.history||[],t=state.thresholds||{};\n  drawLine($(\"gasChart\"),hist.map(function(x){return x.gas;}),{max:4095,color:\"#2ee6a0\",thresholds:[{v:t.gas_warn||1000,color:\"#ffc857\"},{v:t.gas_danger||2000,color:\"#ff5d6c\"}]});\n  drawLine($(\"tempChart\"),hist.map(function(x){return x.temp;}),{max:100,color:\"#54c8ff\",thresholds:[{v:t.temp_warn||60,color:\"#ffc857\"},{v:t.temp_danger||67,color:\"#ff5d6c\"}]});\n}\nfunction rgba(hex,a){var m=String(hex).replace(\"#\",\"\");if(m.length!==6)return \"rgba(46,230,160,\"+a+\")\";return \"rgba(\"+parseInt(m.slice(0,2),16)+\",\"+parseInt(m.slice(2,4),16)+\",\"+parseInt(m.slice(4,6),16)+\",\"+a+\")\";}\nfunction drawLine(canvas,values,opts){\n  if(!canvas)return;\n  var dpr=window.devicePixelRatio||1,w=canvas.clientWidth||300,h=canvas.clientHeight||135;\n  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}\n  var ctx=canvas.getContext(\"2d\");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);\n  var pad={l:8,r:44,t:8,b:16},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b,max=opts.max||100;\n  ctx.strokeStyle=\"rgba(255,255,255,.06)\";ctx.lineWidth=1;\n  for(var i=0;i<=4;i++){var gy=pad.t+ch*i/4;ctx.beginPath();ctx.moveTo(pad.l,gy);ctx.lineTo(pad.l+cw,gy);ctx.stroke();}\n  (opts.thresholds||[]).forEach(function(th){\n    var y=pad.t+ch*(1-Math.min(1,Math.max(0,th.v/max)));\n    ctx.save();ctx.setLineDash([4,4]);ctx.strokeStyle=th.color;ctx.globalAlpha=.75;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(pad.l+cw,y);ctx.stroke();ctx.restore();\n    ctx.fillStyle=th.color;ctx.font=\"10px system-ui\";ctx.textAlign=\"left\";ctx.fillText(String(th.v),pad.l+cw+6,y+3);\n  });\n  if(!values||values.length<2){ctx.fillStyle=\"rgba(255,255,255,.35)\";ctx.font=\"12px system-ui\";ctx.textAlign=\"center\";ctx.fillText(\"Đang thu thập dữ liệu...\",w/2,h/2);return;}\n  var n=values.length,pts=values.map(function(v,i){return [pad.l+cw*(i/(n-1)),pad.t+ch*(1-Math.min(1,Math.max(0,(Number(v)||0)/max)))];});\n  var grad=ctx.createLinearGradient(0,pad.t,0,pad.t+ch);grad.addColorStop(0,rgba(opts.color,.25));grad.addColorStop(1,rgba(opts.color,0));\n  ctx.beginPath();ctx.moveTo(pts[0][0],pad.t+ch);pts.forEach(function(p){ctx.lineTo(p[0],p[1]);});ctx.lineTo(pts[n-1][0],pad.t+ch);ctx.closePath();ctx.fillStyle=grad;ctx.fill();\n  ctx.beginPath();pts.forEach(function(p,i){i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]);});ctx.strokeStyle=opts.color;ctx.lineWidth=2;ctx.lineJoin=\"round\";ctx.lineCap=\"round\";ctx.stroke();\n  var last=pts[n-1];ctx.beginPath();ctx.arc(last[0],last[1],3.5,0,Math.PI*2);ctx.fillStyle=opts.color;ctx.fill();\n  ctx.fillStyle=opts.color;ctx.font=\"bold 11px system-ui\";ctx.textAlign=\"right\";ctx.fillText(String(Math.round(values[n-1])),pad.l+cw,pad.t+ch+13);\n}\nasync function post(path,body){\n  var res=await fetch(BASE+path,{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify(body),cache:\"no-store\"});\n  var j=null;try{j=await res.json();}catch(e){j={ok:false,error:\"Phản hồi không hợp lệ\"};}\n  if(!res.ok&&j.ok!==false)j={ok:false,error:\"HTTP \"+res.status};\n  return j;\n}\nasync function fetchData(){\n  try{\n    var res=await fetch(BASE+\"/api/data?t=\"+Date.now(),{cache:\"no-store\"});\n    if(!res.ok)throw new Error(\"HTTP \"+res.status);\n    var j=await res.json();\n    if(!j||j.ok!==true)throw new Error((j&&j.error)||\"Dữ liệu không hợp lệ\");\n    render(j);\n  }catch(e){\n    $(\"connBadge\").className=\"pill bad\";$(\"connBadgeText\").textContent=\"Mất kết nối Node-RED\";\n  }\n}\nasync function tick(){await fetchData();timer=setTimeout(tick,1000);}\nfunction refreshNow(){if(timer)clearTimeout(timer);tick();}\nasync function sendControl(device,extra){\n  var j=await post(\"/api/control\",Object.assign({device:device},extra||{}));\n  if(j.ok)toast(j.message||\"Đã gửi lệnh\",\"ok\");else toast(j.error||\"Không thể điều khiển\",\"error\");\n  refreshNow();return j;\n}\nasync function toggleDevice(btn){\n  if(btn.disabled)return;\n  var device=btn.dataset.device,next=btn.getAttribute(\"aria-checked\")!==\"true\",old=btn.getAttribute(\"aria-checked\");\n  btn.setAttribute(\"aria-checked\",next?\"true\":\"false\");btn.disabled=true;\n  var j=await sendControl(device,{state:next});\n  if(!j.ok)btn.setAttribute(\"aria-checked\",old);\n  btn.disabled=false;\n}\nasync function setSource(source){\n  var j=await post(\"/api/source\",{source:source});\n  if(j.ok)toast(j.message||\"Đã đổi nguồn dữ liệu\",\"ok\");else toast(j.error||\"Không đổi được nguồn\",\"error\");\n  refreshNow();\n}\nasync function sendSim(extra){\n  var body={gas:Number($(\"simGas\").value),temp:Number($(\"simTemp\").value),humidity:Number($(\"simHum\").value),flame:$(\"simFlame\").checked,mode:$(\"simMode\").value};\n  var j=await post(\"/api/sim\",Object.assign(body,extra||{}));\n  if(j.ok){toast(\"Đã cập nhật mô phỏng\",\"ok\");refreshNow();}else toast(j.error||\"Không cập nhật được mô phỏng\",\"error\");\n}\nasync function applyScenario(name){\n  var s=SCENARIOS[name];if(!s)return;\n  var src=await post(\"/api/source\",{source:\"demo\"});\n  if(!src.ok){toast(src.error||\"Không chuyển được sang mô phỏng\",\"error\");return;}\n  var j=await post(\"/api/sim\",s);\n  if(j.ok){toast(\"Đã áp dụng kịch bản: \"+name,\"ok\");refreshNow();}else toast(j.error||\"Không áp dụng được kịch bản\",\"error\");\n}\nfunction bind(){\n  document.querySelectorAll(\".switch\").forEach(function(btn){btn.addEventListener(\"click\",function(){toggleDevice(btn);});});\n  $(\"modeSelect\").addEventListener(\"change\",function(e){e.target.disabled=true;sendControl(\"mode_setting\",{mode:e.target.value}).then(function(){e.target.disabled=false;});});\n  $(\"btnAck\").addEventListener(\"click\",function(){sendControl(\"ack_alarm\");});\n  $(\"btnResetOverride\").addEventListener(\"click\",function(){sendControl(\"reset_override\");});\n  $(\"btnResetNormal\").addEventListener(\"click\",function(){if(confirm(\"Đưa hệ thống về trạng thái bình thường? Thao tác này sẽ mở van gas và cấp điện nếu không còn nguy hiểm.\"))sendControl(\"reset_to_normal\");});\n  $(\"sourceSelect\").addEventListener(\"change\",function(e){e.target.disabled=true;setSource(e.target.value).then(function(){e.target.disabled=false;});});\n  [\"simGas\",\"simTemp\",\"simHum\"].forEach(function(id){$(id).addEventListener(\"input\",updateSimLabels);$(id).addEventListener(\"change\",function(){sendSim();});});\n  $(\"simFlame\").addEventListener(\"change\",function(){sendSim();});\n  $(\"simMode\").addEventListener(\"change\",function(){sendSim();});\n  document.querySelectorAll(\"[data-scenario]\").forEach(function(btn){btn.addEventListener(\"click\",function(){applyScenario(btn.dataset.scenario);});});\n  var resizeTimer=null;window.addEventListener(\"resize\",function(){if(resizeTimer)clearTimeout(resizeTimer);resizeTimer=setTimeout(drawCharts,150);});\n}\nfunction clock(){var d=new Date();$(\"clock\").textContent=d.toLocaleTimeString(\"vi-VN\");}\nbind();clock();setInterval(clock,1000);updateSimLabels();tick();\n})();\n</script>\n</body>\n</html>\n",
+        "output": "str",
+        "x": 220,
+        "y": 430,
+        "wires": [
+            [
+                "n11_http_res_page"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_res_page",
+        "type": "http response",
+        "z": "n11_tab_main",
+        "name": "Trả trang HTML",
+        "statusCode": "",
+        "headers": {
+            "Content-Type": "text/html; charset=utf-8"
+        },
+        "x": 470,
+        "y": 430,
+        "wires": []
+    },
+    {
+        "id": "n11_http_in_data",
+        "type": "http in",
+        "z": "n11_tab_main",
+        "name": "API dữ liệu",
+        "url": "/nhom11/api/data",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 20,
+        "y": 510,
+        "wires": [
+            [
+                "n11_api_data"
+            ]
+        ]
+    },
+    {
+        "id": "n11_api_data",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Trả JSON trạng thái",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst data = flow.get(\"snapshot\") || defaultSnapshot(cfg);\nconst out = {\n  ok: true,\n  data: data,\n  history: flow.get(\"history\") || [],\n  selected_source: flow.get(\"source\") || \"auto\",\n  live_online: !!flow.get(\"liveOnline\"),\n  server_time: Date.now(),\n  thresholds: {gas_warn:cfg.warnPpm, gas_danger:cfg.dangerPpm, temp_warn:cfg.tempWarn, temp_danger:cfg.tempDanger},\n  telegram_enabled: !!(cfg.telegramToken && cfg.telegramChatId),\n  esp32_base: cfg.esp32Base\n};\nmsg.statusCode = 200;\nmsg.headers = {\"Content-Type\":\"application/json; charset=utf-8\",\"Cache-Control\":\"no-store\",\"Access-Control-Allow-Origin\":\"*\"};\nmsg.payload = JSON.stringify(out);\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 510,
+        "wires": [
+            [
+                "n11_http_res_data"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_res_data",
+        "type": "http response",
+        "z": "n11_tab_main",
+        "name": "Trả JSON dữ liệu",
+        "statusCode": "",
+        "headers": {},
+        "x": 470,
+        "y": 510,
+        "wires": []
+    },
+    {
+        "id": "n11_http_in_control",
+        "type": "http in",
+        "z": "n11_tab_main",
+        "name": "API điều khiển",
+        "url": "/nhom11/api/control",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 20,
+        "y": 590,
+        "wires": [
+            [
+                "n11_control_router"
+            ]
+        ]
+    },
+    {
+        "id": "n11_control_router",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Định tuyến điều khiển",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nlet body = msg.payload;\nif (typeof body === \"string\") { try { body = JSON.parse(body); } catch (e) { body = null; } }\nif (!body || typeof body !== \"object\") {\n  msg.statusCode = 400;\n  msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\"};\n  msg.payload = JSON.stringify({ok:false, error:\"Dữ liệu điều khiển không hợp lệ\"});\n  return [null, msg];\n}\nconst device = String(body.device || \"\");\nconst allowed = [\"valve\",\"power\",\"buzzer\",\"fan\",\"mode_setting\",\"ack_alarm\",\"reset_override\",\"reset_to_normal\"];\nif (!allowed.includes(device)) {\n  msg.statusCode = 400;\n  msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\"};\n  msg.payload = JSON.stringify({ok:false, error:\"Thiết bị không hợp lệ\"});\n  return [null, msg];\n}\nconst source = flow.get(\"source\") || \"auto\";\nconst live = source === \"live\" || (source === \"auto\" && !!flow.get(\"liveOnline\"));\nif (live) {\n  const base = String(cfg.esp32Base || \"\").replace(/\\/+$/, \"\");\n  msg.url = base + \"/api/control\";\n  msg.headers = {\"Content-Type\":\"application/json\"};\n  msg.requestTimeout = 5000;\n  msg.payload = body;\n  return [msg, null];\n}\n\nconst sim = Object.assign(defaultSim(), flow.get(\"sim\") || {});\nconst demo = computeDemo(sim, cfg);\nlet result = {ok:true, message:\"Đã cập nhật mô phỏng\"};\nif (device === \"mode_setting\") {\n  const mode = String(body.mode || \"\");\n  if (![\"auto\",\"active\",\"idle\"].includes(mode)) result = {ok:false, error:\"Chế độ không hợp lệ\"};\n  else { sim.mode = mode; sim.manualOverride = false; result.message = \"Đã đổi chế độ vận hành\"; }\n} else if (device === \"ack_alarm\") {\n  sim.acknowledged = true;\n  sim.manualOverride = false;\n  if (!sim.flame) sim.devices.buzzer = false;\n  result.message = \"Đã xác nhận cảnh báo\";\n} else if (device === \"reset_override\") {\n  sim.manualOverride = false;\n  result.message = \"Đã khôi phục chế độ tự động\";\n} else if (device === \"reset_to_normal\") {\n  sim.gas = 450; sim.temp = 30; sim.humidity = 65; sim.flame = false;\n  sim.acknowledged = false; sim.manualOverride = false;\n  sim.devices = {valve:true, power:true, buzzer:false, fan:false};\n  result.message = \"Đã đưa hệ thống về trạng thái bình thường\";\n} else {\n  const state = !!body.state;\n  if (demo.control_locked && (device === \"valve\" || device === \"power\") && state) {\n    result = {ok:false, error:\"Đang nguy hiểm: không thể mở van gas / cấp nguồn\"};\n  } else if (demo.control_locked && device === \"buzzer\" && !state) {\n    result = {ok:false, error:\"Đang nguy hiểm: không thể tắt còi\"};\n  } else {\n    sim.devices[device] = state;\n    sim.manualOverride = true;\n    result.message = \"Đã gửi lệnh \" + device + \" = \" + (state ? \"BẬT\" : \"TẮT\");\n  }\n}\nflow.set(\"sim\", sim);\nflow.set(\"snapshot\", computeDemo(sim, cfg));\nmsg.statusCode = result.ok ? 200 : 400;\nmsg.headers = {\"Content-Type\":\"application/json; charset=utf-8\",\"Cache-Control\":\"no-store\"};\nmsg.payload = JSON.stringify(result);\nreturn [null, msg];\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 590,
+        "wires": [
+            [
+                "n11_http_control"
+            ],
+            [
+                "n11_http_res_control_demo"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_control",
+        "type": "http request",
+        "z": "n11_tab_main",
+        "name": "ESP32 · POST /api/control",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 470,
+        "y": 550,
+        "wires": [
+            [
+                "n11_control_result"
+            ]
+        ]
+    },
+    {
+        "id": "n11_control_result",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Chuẩn hóa kết quả điều khiển",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nlet out;\nif (typeof msg.statusCode === \"number\" && msg.statusCode >= 400) {\n  out = {ok:false, error:(msg.payload && msg.payload.error) || (\"ESP32 trả về HTTP \" + msg.statusCode)};\n} else if (msg.statusCode && typeof msg.statusCode !== \"number\") {\n  out = {ok:false, error:\"Không kết nối được ESP32: \" + msg.statusCode};\n} else if (msg.payload && typeof msg.payload === \"object\") {\n  out = msg.payload;\n  if (out.ok === undefined) out.ok = true;\n} else if (typeof msg.payload === \"string\") {\n  try { out = JSON.parse(msg.payload); } catch (e) { out = {ok:true, message:msg.payload}; }\n} else {\n  out = {ok:true};\n}\nif (!out || typeof out !== \"object\") out = {ok:false, error:\"Phản hồi ESP32 không hợp lệ\"};\nmsg.statusCode = out.ok ? 200 : 400;\nmsg.headers = {\"Content-Type\":\"application/json; charset=utf-8\",\"Cache-Control\":\"no-store\"};\nmsg.payload = JSON.stringify(out);\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 720,
+        "y": 550,
+        "wires": [
+            [
+                "n11_http_res_control_live"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_res_control_live",
+        "type": "http response",
+        "z": "n11_tab_main",
+        "name": "Trả kết quả (live)",
+        "statusCode": "",
+        "headers": {},
+        "x": 970,
+        "y": 550,
+        "wires": []
+    },
+    {
+        "id": "n11_http_res_control_demo",
+        "type": "http response",
+        "z": "n11_tab_main",
+        "name": "Trả kết quả (demo)",
+        "statusCode": "",
+        "headers": {},
+        "x": 470,
+        "y": 650,
+        "wires": []
+    },
+    {
+        "id": "n11_http_in_source",
+        "type": "http in",
+        "z": "n11_tab_main",
+        "name": "API đổi nguồn",
+        "url": "/nhom11/api/source",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 20,
+        "y": 730,
+        "wires": [
+            [
+                "n11_source"
+            ]
+        ]
+    },
+    {
+        "id": "n11_source",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Đổi nguồn dữ liệu",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nlet body = msg.payload;\nif (typeof body === \"string\") { try { body = JSON.parse(body); } catch (e) { body = {}; } }\nconst source = String((body && body.source) || \"\");\nif (![\"auto\",\"live\",\"demo\"].includes(source)) {\n  msg.statusCode = 400;\n  msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\"};\n  msg.payload = JSON.stringify({ok:false, error:\"Nguồn dữ liệu không hợp lệ\"});\n  return msg;\n}\nflow.set(\"source\", source);\nif (source === \"demo\") flow.set(\"liveOnline\", false);\nconst message = source === \"auto\"\n  ? \"Tự động: ưu tiên ESP32, dự phòng mô phỏng\"\n  : (source === \"live\" ? \"Đã chọn ESP32 / Wokwi\" : \"Đã chọn mô phỏng\");\nmsg.statusCode = 200;\nmsg.headers = {\"Content-Type\":\"application/json; charset=utf-8\",\"Cache-Control\":\"no-store\"};\nmsg.payload = JSON.stringify({ok:true, source:source, message:message});\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 730,
+        "wires": [
+            [
+                "n11_http_res_source"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_res_source",
+        "type": "http response",
+        "z": "n11_tab_main",
+        "name": "Trả kết quả đổi nguồn",
+        "statusCode": "",
+        "headers": {},
+        "x": 470,
+        "y": 730,
+        "wires": []
+    },
+    {
+        "id": "n11_http_in_sim",
+        "type": "http in",
+        "z": "n11_tab_main",
+        "name": "API mô phỏng",
+        "url": "/nhom11/api/sim",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 20,
+        "y": 810,
+        "wires": [
+            [
+                "n11_sim"
+            ]
+        ]
+    },
+    {
+        "id": "n11_sim",
+        "type": "function",
+        "z": "n11_tab_main",
+        "name": "Cập nhật mô phỏng",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nlet body = msg.payload;\nif (typeof body === \"string\") { try { body = JSON.parse(body); } catch (e) { body = null; } }\nif (!body || typeof body !== \"object\") {\n  msg.statusCode = 400;\n  msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\"};\n  msg.payload = JSON.stringify({ok:false, error:\"Dữ liệu mô phỏng không hợp lệ\"});\n  return msg;\n}\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nconst sim = Object.assign(defaultSim(), flow.get(\"sim\") || {});\nif (body.gas !== undefined) sim.gas = clamp(num(body.gas, sim.gas), 0, 4095);\nif (body.temp !== undefined) sim.temp = clamp(num(body.temp, sim.temp), -10, 100);\nif (body.humidity !== undefined) sim.humidity = clamp(num(body.humidity, sim.humidity), 0, 100);\nif (body.flame !== undefined) sim.flame = !!body.flame;\nif (body.mode !== undefined) {\n  const mode = String(body.mode);\n  if (![\"auto\",\"active\",\"idle\"].includes(mode)) {\n    msg.statusCode = 400;\n    msg.headers = {\"Content-Type\":\"application/json; charset=utf-8\"};\n    msg.payload = JSON.stringify({ok:false, error:\"Chế độ mô phỏng không hợp lệ\"});\n    return msg;\n  }\n  sim.mode = mode;\n  sim.manualOverride = false;\n}\nif (body.acknowledged !== undefined) sim.acknowledged = !!body.acknowledged;\nif (body.manualOverride !== undefined) sim.manualOverride = !!body.manualOverride;\nflow.set(\"sim\", sim);\nflow.set(\"snapshot\", computeDemo(sim, cfg));\nmsg.statusCode = 200;\nmsg.headers = {\"Content-Type\":\"application/json; charset=utf-8\",\"Cache-Control\":\"no-store\"};\nmsg.payload = JSON.stringify({ok:true, message:\"Đã cập nhật mô phỏng\", sim:sim});\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 810,
+        "wires": [
+            [
+                "n11_http_res_sim"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_res_sim",
+        "type": "http response",
+        "z": "n11_tab_main",
+        "name": "Trả kết quả mô phỏng",
+        "statusCode": "",
+        "headers": {},
+        "x": 470,
+        "y": 810,
+        "wires": []
+    },
+    {
+        "id": "n11_comment_help",
+        "type": "comment",
+        "z": "n11_tab_help",
+        "name": "HƯỚNG DẪN CẤU HÌNH NHÓM 11",
+        "info": "DASHBOARD: http://localhost:1880/nhom11\n\nNGUỒN DỮ LIỆU:\n- Tự động: thử ESP32/Wokwi trước, lỗi thì dùng mô phỏng.\n- ESP32/Wokwi: http://127.0.0.1:8180 (Wokwi forward port 80).\n- Mô phỏng: dùng slider và kịch bản ngay trên dashboard.\n\nAPI CỦA ESP32 ĐANG DÙNG:\n- GET /api/data\n- POST /api/control  {device, state} hoặc {device:\"mode_setting\", mode}\n\nTELEGRAM:\n- Mở node 'Nạp cấu hình', điền telegramToken + telegramChatId.\n- Để trống nếu ESP32 đã gửi Telegram để tránh trùng.\n\nNGƯỠNG CẢNH BÁO:\n- Trong ca: gas >= 1000 ppm (cấp 1), >= 2000 ppm (cấp 2), nhiệt >= 60/67°C.\n- Ngoài ca: gas >= 1000 ppm hoặc nhiệt >= 60°C → khẩn cấp.\n- Có lửa → nguy hiểm/khẩn cấp, luôn ưu tiên cao nhất.",
+        "x": 20,
+        "y": 20,
+        "wires": []
+    },
+    {
+        "id": "n11_inject_test_tg",
+        "type": "inject",
+        "z": "n11_tab_help",
+        "name": "Gửi thử Telegram",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 20,
+        "y": 220,
+        "wires": [
+            [
+                "n11_test_telegram"
+            ]
+        ]
+    },
+    {
+        "id": "n11_test_telegram",
+        "type": "function",
+        "z": "n11_tab_help",
+        "name": "Tạo tin nhắn test",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nconst cfg = flow.get(\"cfg\") || defaultCfg();\nif (!cfg.telegramToken || !cfg.telegramChatId) {\n  return {payload:{ok:false, error:\"Chưa cấu hình telegramToken / telegramChatId trong node Nạp cấu hình\"}};\n}\nreturn {\n  payload: {ok:true},\n  topic: \"telegram\",\n  token: cfg.telegramToken,\n  chatId: cfg.telegramChatId,\n  text: \"✅ <b>Test từ Node-RED</b>\\nHệ thống cảnh báo gas &amp; cháy – Nhóm 11.\\nThời gian: \" + new Date().toLocaleString(\"vi-VN\")\n};\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 220,
+        "wires": [
+            [
+                "n11_test_telegram_prep"
+            ]
+        ]
+    },
+    {
+        "id": "n11_test_telegram_prep",
+        "type": "function",
+        "z": "n11_tab_help",
+        "name": "Chuẩn bị Telegram test",
+        "func": "const LEVEL_SEV = {normal:0, warning:1, danger:2, emergency:3};\nfunction num(v, d) { const n = Number(v); return Number.isFinite(n) ? n : d; }\nfunction clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\nfunction defaultCfg() {\n  return {\n    esp32Base: \"http://127.0.0.1:8180\",\n    warnPpm: 1000,\n    dangerPpm: 2000,\n    tempWarn: 60,\n    tempDanger: 67,\n    warningRepeatSec: 15,\n    criticalRepeatSec: 60,\n    historyMax: 180,\n    pollTimeoutMs: 4000,\n    telegramToken: \"\",\n    telegramChatId: \"\"\n  };\n}\nfunction defaultSim() {\n  return {\n    gas: 450, temp: 30, humidity: 65, flame: false, mode: \"active\",\n    devices: {valve:true, power:true, buzzer:false, fan:false},\n    manualOverride: false, acknowledged: false\n  };\n}\nfunction isCookingTime() {\n  const now = new Date();\n  const mins = now.getHours() * 60 + now.getMinutes();\n  return (mins >= 360 && mins <= 810) || (mins >= 990 && mins <= 1230);\n}\nfunction isActiveMode(mode) {\n  if (mode === \"active\") return true;\n  if (mode === \"idle\") return false;\n  return isCookingTime();\n}\nfunction computeDemo(sim, cfg) {\n  sim = Object.assign(defaultSim(), sim || {});\n  const active = isActiveMode(sim.mode);\n  const gas = clamp(num(sim.gas, 450), 0, 4095);\n  const temp = clamp(num(sim.temp, 30), -10, 100);\n  const humidity = clamp(num(sim.humidity, 65), 0, 100);\n  const flame = !!sim.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  let level;\n  if (critical) level = active ? \"danger\" : \"emergency\";\n  else if (sim.manualOverride) level = (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) ? \"warning\" : \"normal\";\n  else if (active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn)) level = \"warning\";\n  else level = \"normal\";\n  let valve, power, buzzer, fan;\n  if (critical) {\n    valve = false; power = false; fan = true;\n    buzzer = flame || !sim.acknowledged;\n  } else if (sim.manualOverride) {\n    valve = !!sim.devices.valve;\n    power = !!sim.devices.power;\n    buzzer = flame ? true : !!sim.devices.buzzer;\n    fan = !!sim.devices.fan;\n  } else if (level === \"warning\") {\n    valve = true; power = true; buzzer = false; fan = true;\n  } else {\n    valve = true; power = true; buzzer = false; fan = false;\n  }\n  let alertMsg = \"\";\n  if (level === \"warning\") alertMsg = sim.manualOverride ? \"Gas/Nhiệt cấp 1 - ĐIỀU KHIỂN THỦ CÔNG\" : \"Gas/Nhiệt cấp 1 - Bật quạt thông gió\";\n  else if (level === \"danger\") alertMsg = \"SỰ CỐ NGHIÊM TRỌNG! Gas cấp 2 hoặc phát hiện lửa\";\n  else if (level === \"emergency\") alertMsg = \"NGUY HIỂM NGOÀI CA NẤU! Đã cắt gas + ngắt điện\";\n  return {\n    ok: true, online: true, source: \"demo\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame, valve: valve, power: power, buzzer: buzzer, fan: fan,\n    mode: active ? \"active\" : \"idle\", mode_setting: sim.mode,\n    alert_level: level, alert_msg: alertMsg,\n    acknowledged: level === \"normal\" ? false : !!sim.acknowledged,\n    manual_override: !!sim.manualOverride && !critical,\n    control_locked: critical,\n    wifi_connected: true, wifi_rssi: -55, ip: \"Mô phỏng Node-RED\",\n    firebase_ready: false, firebase_configured: false,\n    uptime: Math.floor((Date.now() - (flow.get(\"startedAt\") || Date.now())) / 1000),\n    gas_override: false, last_command: 0\n  };\n}\nfunction defaultSnapshot(cfg) {\n  return {\n    ok:true, online:false, source:\"demo\", ts:Date.now(),\n    gas:450, temp:30, humidity:65, flame:false,\n    valve:true, power:true, buzzer:false, fan:false,\n    mode:\"active\", mode_setting:\"auto\",\n    alert_level:\"normal\", alert_msg:\"\",\n    acknowledged:false, manual_override:false, control_locked:false,\n    wifi_connected:true, wifi_rssi:-55, ip:\"Mô phỏng Node-RED\",\n    firebase_ready:false, firebase_configured:false, uptime:0,\n    gas_override:false, last_command:0\n  };\n}\nfunction normalizeLive(d, cfg) {\n  if (!d || d.ready !== true) return null;\n  const gas = num(d.gas, NaN);\n  const temp = num(d.temp, NaN);\n  const humidity = num(d.humidity, NaN);\n  if (!Number.isFinite(gas) || !Number.isFinite(temp) || !Number.isFinite(humidity)) return null;\n  const mode = d.mode === \"active\" ? \"active\" : \"idle\";\n  const active = mode === \"active\";\n  const flame = !!d.flame;\n  const critical = flame || gas >= (active ? cfg.dangerPpm : cfg.warnPpm) || temp >= (active ? cfg.tempDanger : cfg.tempWarn);\n  const warning = !critical && active && (gas >= cfg.warnPpm || temp >= cfg.tempWarn);\n  let level = critical ? (active ? \"danger\" : \"emergency\") : (warning ? \"warning\" : \"normal\");\n  if ([\"normal\",\"warning\",\"danger\",\"emergency\"].includes(d.alert_level)) level = d.alert_level;\n  return {\n    ok: true, online: true, source: \"live\", ts: Date.now(),\n    gas: Math.round(gas), temp: Number(temp.toFixed(1)), humidity: Number(humidity.toFixed(1)),\n    flame: flame,\n    valve: d.valve !== false, power: d.power !== false,\n    buzzer: !!d.buzzer, fan: !!d.fan,\n    mode: mode,\n    mode_setting: [\"auto\",\"active\",\"idle\"].includes(d.mode_setting) ? d.mode_setting : \"auto\",\n    alert_level: level,\n    alert_msg: d.alert_msg || \"\",\n    acknowledged: !!d.alarm_acknowledged,\n    manual_override: !!d.manual_override,\n    control_locked: !!d.control_locked,\n    wifi_connected: d.wifi_connected !== false,\n    wifi_rssi: num(d.wifi_rssi, 0),\n    ip: d.ip || \"\",\n    firebase_ready: !!d.firebase_ready,\n    firebase_configured: !!d.firebase_configured,\n    uptime: num(d.uptime, 0),\n    gas_override: !!d.gas_override,\n    last_command: num(d.last_command, 0)\n  };\n}\n\nif (!msg || !msg.token || !msg.chatId) return null;\nconst token = String(msg.token).trim();\nconst chatId = String(msg.chatId).trim();\nif (!token || !chatId) return null;\nmsg.url = \"https://api.telegram.org/bot\" + token + \"/sendMessage\";\nmsg.headers = {\"Content-Type\":\"application/json\"};\nmsg.requestTimeout = 8000;\nmsg.payload = {chat_id: chatId, text: msg.text, parse_mode: \"HTML\", disable_web_page_preview: true};\ndelete msg.token;\ndelete msg.chatId;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 470,
+        "y": 220,
+        "wires": [
+            [
+                "n11_http_test_tg"
+            ]
+        ]
+    },
+    {
+        "id": "n11_http_test_tg",
+        "type": "http request",
+        "z": "n11_tab_help",
+        "name": "Telegram · test",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 720,
+        "y": 220,
+        "wires": [
+            [
+                "n11_debug_test_tg"
+            ]
+        ]
+    },
+    {
+        "id": "n11_debug_test_tg",
+        "type": "debug",
+        "z": "n11_tab_help",
+        "name": "Kết quả test Telegram",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "x": 970,
+        "y": 220,
+        "wires": []
+    },
+    {
+        "id": "n11_comment_help2",
+        "type": "comment",
+        "z": "n11_tab_help",
+        "name": "CÁC ENDPOINT",
+        "info": "GET  /nhom11              → dashboard\nGET  /nhom11/api/data      → JSON trạng thái + lịch sử\nPOST /nhom11/api/control   → điều khiển thiết bị\nPOST /nhom11/api/source    → đổi nguồn {source:\"auto|live|demo\"}\nPOST /nhom11/api/sim       → cập nhật mô phỏng {gas,temp,humidity,flame,mode}\n\nLƯU Ý: Dashboard dùng polling 1 giây; Node-RED đọc ESP32 mỗi 2 giây.",
+        "x": 20,
+        "y": 320,
+        "wires": []
+    }
+]
